@@ -35,6 +35,64 @@ import teamplus as tp  # noqa: E402
 import fetch_history as fh  # noqa: E402
 
 INDEX_FILE = tp.STATE_DIR / "hx_index.json"
+CONTACTS_FILE = tp.STATE_DIR / "contacts.json"
+
+
+# ----- SenderID → display name (cached) ---------------------------------
+
+def _load_contacts() -> dict[str, str]:
+    if CONTACTS_FILE.exists():
+        try:
+            return json.loads(CONTACTS_FILE.read_text())
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _save_contacts(cache: dict[str, str]) -> None:
+    tp.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    CONTACTS_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2))
+
+
+def resolve_names(user_nos: list[str]) -> dict[str, str]:
+    """Map UserNo → UserName, filling cache misses via getContactByUserNoList.
+
+    Group messages carry only SenderID (== UserNo), no name. TeamPlus's
+    contact API resolves a batch of them; we persist the result so repeat
+    threads don't re-hit the network.
+    """
+    import urllib.parse
+    import urllib.request
+
+    want = {str(u) for u in user_nos if str(u)}
+    cache = _load_contacts()
+    misses = sorted(want - cache.keys())
+    if misses:
+        url = tp.BASE + "/EIM/Contact/SelectContactApi.ashx"
+        body = urllib.parse.urlencode(
+            {"action": "getContactByUserNoList",
+             "userNoList": json.dumps(misses)}
+        ).encode()
+        req = urllib.request.Request(
+            url, method="POST", data=body,
+            headers={
+                "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "x-requested-with": "XMLHttpRequest",
+                "cookie": tp.cookie_header(),
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read())
+            for row in (data.get("DataList") or data.get("ContactList") or []):
+                uno = str(row.get("UserNo") or row.get("Mobile") or "")
+                name = row.get("UserName") or row.get("RealName") or ""
+                if uno and name:
+                    cache[uno] = name
+            _save_contacts(cache)
+        except Exception:
+            pass  # network/cookie failure → fall back to raw ids below
+    return {u: cache.get(u, u) for u in want}
 
 
 # ----- name→key index ---------------------------------------------------
@@ -133,6 +191,17 @@ def _print_history(msgs: list[dict], is_group: bool, as_json: bool) -> int:
         print("(no messages — wrong key? cookies expired? run: make refresh)")
         return 1
     me = tp.my_id()
+    # For groups, batch-resolve any SenderID the message didn't name itself.
+    names: dict[str, str] = {}
+    if is_group:
+        need = [
+            str(m.get("SenderID"))
+            for m in msgs
+            if m.get("SenderID") != me
+            and not (m.get("SenderUserName") or m.get("UserName"))
+        ]
+        if need:
+            names = resolve_names(need)
     for m in msgs:
         sender = m.get("SenderID")
         arrow = "you →" if sender == me else "→ you"
@@ -140,7 +209,8 @@ def _print_history(msgs: list[dict], is_group: bool, as_json: bool) -> int:
         text = (m.get("MsgContent") or "").replace("\n", " ⏎ ")[:200]
         read = "✓" if m.get("HasRead") else " "
         if is_group and sender != me:
-            who = m.get("SenderUserName") or m.get("UserName") or str(sender)
+            who = (m.get("SenderUserName") or m.get("UserName")
+                   or names.get(str(sender)) or str(sender))
             print(f"{when}  {arrow}  {read}  [{who}] {text}")
         else:
             print(f"{when}  {arrow}  {read}  {text}")

@@ -21,19 +21,61 @@ make tui          # or: .venv/bin/python -m tui
 
 WS gives new messages going forward; REST supplies the initial state. No daemon.
 
-## Keys (vim-style)
+## Keys (vim-style, two-pane focus)
+
+`h`/`l` (or `←`/`→`) switch focus between the **left** thread list and the
+**right** conversation; the title shows `[list]`/`[chat]` and the divider
+brightens on the focused side. `j`/`k` (or `↓`/`↑`) then move within whichever
+pane has focus.
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | next / previous thread (also `↓`/`↑`) |
-| `g` / `G` | jump to top / bottom of thread list |
-| `l` / `Enter` | open selected thread (go in; again → start typing) |
-| `Ctrl-D` / `Ctrl-U` | scroll conversation down / up (half page; also `PgDn`/`PgUp`) |
-| `i` | insert mode — compose in the open thread |
-| type + `Enter` | send · `Esc` cancels |
-| `/` | search the org directory by name → open (press `1`-`9` to pick) |
+| `h` / `l`  (`←`/`→`) | focus left (thread list) / right (conversation) |
+| `j` / `k`  (`↓`/`↑`) | down / up in the focused pane (thread ↔ message cursor) |
+| `g` / `G` | jump to top / bottom (of list or conversation) |
+| `l` / `Enter` | open the selected thread |
+| `Enter` (on a message) | open its URL — a menu (`j`/`k`) if it has several; else start a reply |
+| `◆` | marks a message that contains a link |
+| `u` / `d` | page up / down the conversation (also `Ctrl-U`/`Ctrl-D`, `PgUp`/`PgDn`) |
+| `i` | compose a reply · `Enter` sends · `Esc` cancels |
+| `/` | search the org directory — full-page list, `j`/`k` + `Enter`, or `1`-`9` |
 | `r` | refresh thread list |
+| `t` | cycle Catppuccin theme (Mocha → Macchiato → Frappé → Latte) |
+| `n` | cycle notifications (system → bell → off) |
+| `?` | toggle the keyboard-shortcut help overlay |
 | `q` / `Ctrl-C` | quit |
+
+A **key-hint bar** sits above the status bar; `?` opens a full **help dialog**.
+URLs open with `open` (macOS) / `xdg-open` (Linux).
+
+## Look & feel
+
+- **[Catppuccin](https://catppuccin.com) theming**, 4 flavors cycled with `t`
+  (`theme.py`). Exact RGB via `curses.init_color` where the terminal allows it,
+  else nearest xterm-256.
+- **Message colors**: your messages in one accent, others in another; in a
+  **group chat every sender gets their own color** (hashed to a Catppuccin
+  accent).
+- **Channels vs DMs**: group/channel threads are a distinct color in the
+  sidebar (`#` prefix); **unread** threads are highlighted (`●` + accent + bold).
+- **Date separators**: `──── 2026-07-11 ────` (real box-drawing rule) mark day
+  boundaries in a conversation.
+- **Status bar** (bottom): current time, total unread, active theme, and
+  notification mode — plus a transient `● new from …` hint when a background
+  message arrives.
+
+## Notifications
+
+Modeled on [herdr's config](https://herdr.dev/docs/configuration/#notifications):
+notify only for **background** messages — never for the thread you're viewing.
+`n` cycles modes:
+
+- `system` — macOS desktop notification (`terminal-notifier` if installed, else
+  `osascript`).
+- `bell` — terminal bell.
+- `off`.
+
+Throttled to at most one every few seconds.
 
 ## Layout
 

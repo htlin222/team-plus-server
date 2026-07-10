@@ -7,7 +7,7 @@ Usage:
 
 Output (default): aligned table with #, type, unread, name, key, direction,
 time, snippet. The "key" column is the canonical handle for the next step:
-  * DM   → mobile (UserNo). Pass to fetch_history.py --mobile / enqueue_draft.
+  * DM   → mobile (UserNo). Pass to fetch_history.py --mobile / send_now.
   * group→ ChatID (UUID).   Pass to fetch_history.py --chat-id.
 """
 from __future__ import annotations

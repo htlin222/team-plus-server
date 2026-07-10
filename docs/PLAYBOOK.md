@@ -10,10 +10,9 @@ setup, see the root [README](../README.md) and [worker/README](../worker/README.
 | Durable Object | Cloudflare Worker | always-on | holds the TeamPlus WS, captures messages → Turso, files → R2, self-heals |
 | Keepalive cron | Worker `scheduled` | every 5 min | nudges the DO to reconnect if its alarm chain dropped |
 | `refresh-cookies` | GitHub Actions (private repo) | every 12 h | re-logs in, uploads fresh cookies to the worker |
-| `worker-healthcheck` | GitHub Actions (private repo) | daily 09:00 Taipei | probes the worker, posts a report to Telegram, fails (emails) if unhealthy |
 
-You should receive **one Telegram health report each morning**. That is the
-primary signal that everything is alive.
+Check liveness on demand with the status probe under
+[Health checks](#health-checks-manual).
 
 ## Reading the message log
 
@@ -49,6 +48,10 @@ Window: `?hours=N` / `?days=N`, default **24h**, hard-capped at **7 days**.
 `?limit=N` caps rows (max 2000). Missing/invalid key → `401`.
 
 ## Sending a message
+
+Two paths, both direct — no daemon, no approval flow. From Claude Code the `dms`
+skill posts straight to TeamPlus's REST endpoint (`SendMsgHandler.ashx`). From
+any shell, `send.mjs` sends through the worker:
 
 ```sh
 ./scripts/send.mjs --to 1344 --text "晚點回你"          # DM by peer userNo (= sender_id in the log)
@@ -87,9 +90,6 @@ longer, even with the secret).
 # live status (signed admin request)
 ./scripts/cf_worker_request.mjs GET /v1/sessions/default/status
 
-# force the cloud healthcheck now (also sends Telegram)
-gh workflow run healthcheck.yml --repo htlin222/team-plus-server-live
-
 # force a cookie refresh now
 gh workflow run refresh-cookies.yml --repo htlin222/team-plus-server-live
 ```
@@ -98,13 +98,12 @@ gh workflow run refresh-cookies.yml --repo htlin222/team-plus-server-live
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Telegram report shows `🔴` / `connected:false` | WS dropped and didn't recover | `cf_worker_request.mjs POST /v1/sessions/default/nudge '{}'`; if still down, check cookie age |
-| `cookie stale (>36h)` in report | the refresh cron stopped working | check `gh run list --repo …/team-plus-server-live`; re-run `refresh-cookies.yml`; if it keeps failing, see next row |
+| Status shows `connected:false` | WS dropped and didn't recover | `cf_worker_request.mjs POST /v1/sessions/default/nudge '{}'`; if still down, check cookie age |
+| `cookie stale (>36h)` in status | the refresh cron stopped working | check `gh run list --repo …/team-plus-server-live`; re-run `refresh-cookies.yml`; if it keeps failing, see next row |
 | `refresh-cookies` Action red | TeamPlus password changed, or captcha OCR kept missing | update `TEAMPLUS_PASSWORD` secret if changed; re-run (OCR is retried up to 8×); check the run log |
 | `lastError` mentions websocket/getToken | cookie expired/invalid | run a refresh; the DO reconnects on the next cookie upload |
 | Quiet — no new messages | normal during off-hours | confirm `connected:true`; nothing to do |
 | API returns Cloudflare `1101` | worker threw at runtime | `cd worker && pnpm exec wrangler tail` while reproducing |
-| No daily Telegram report | bot token/chat_id changed, or Action disabled | verify `TELEGRAM_*` secrets; check the Action is enabled in the private repo |
 
 ## Secrets & key rotation
 
@@ -112,12 +111,11 @@ Where each secret lives:
 
 | Secret | Worker (wrangler) | `worker/.dev.vars` | `.cf-worker.env` | `.env` | GH Actions (private) |
 | --- | :-: | :-: | :-: | :-: | :-: |
-| `TURSO_URL` / `TURSO_AUTH_TOKEN` | ✓ | ✓ | | | ✓ (healthcheck) |
+| `TURSO_URL` / `TURSO_AUTH_TOKEN` | ✓ | ✓ | | | |
 | `COOKIE_UPLOAD_SECRET` (admin) | ✓ | ✓ | as `CF_TEAMPLUS_UPLOAD_SECRET` | | ✓ |
 | `TEAMPLUS_BASE` | ✓ | ✓ | | ✓ | ✓ |
 | `TEAMPLUS_DB_KEY` (read API) | ✓ | ✓ | | | |
 | `TEAMPLUS_ACCOUNT` / `TEAMPLUS_PASSWORD` | | | | ✓ | ✓ |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | | | | (`.telegram.json`) | ✓ |
 
 Rotate the **read API key** (`TEAMPLUS_DB_KEY`) — e.g. after sharing it:
 
@@ -150,6 +148,6 @@ git commit -am "…" && git push private live:main && git checkout main
 ## Repos
 
 - **Public** — `htlin222/team-plus-server`: all code, workflows as `.example` only.
-- **Private** — `htlin222/team-plus-server-live`: active workflows + the 9 Action
-  Secrets. Its default branch `main` is what the cron runs from. Locally this is
-  the `private` remote / `live` branch.
+- **Private** — `htlin222/team-plus-server-live`: active workflows + the Action
+  Secrets they need. Its default branch `main` is what the cron runs from.
+  Locally this is the `private` remote / `live` branch.

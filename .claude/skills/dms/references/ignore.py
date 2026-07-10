@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Manage the DM ignore list — people whose messages list_dms.py hides
-and which enqueue_draft / send_now refuse to target.
+and which send_now refuses to target.
 
 Stored at state/dm_ignore.json.
 

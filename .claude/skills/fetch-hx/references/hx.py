@@ -55,36 +55,18 @@ def _save_contacts(cache: dict[str, str]) -> None:
 
 
 def resolve_names(user_nos: list[str]) -> dict[str, str]:
-    """Map UserNo → UserName, filling cache misses via getContactByUserNoList.
+    """Map UserNo → UserName, filling cache misses via the org directory.
 
-    Group messages carry only SenderID (== UserNo), no name. TeamPlus's
-    contact API resolves a batch of them; we persist the result so repeat
-    threads don't re-hit the network.
+    Group messages carry only SenderID (== UserNo), no name. We batch-resolve
+    misses through ``teamplus.contacts_by_userno`` and persist the result so
+    repeat threads don't re-hit the network.
     """
-    import urllib.parse
-    import urllib.request
-
     want = {str(u) for u in user_nos if str(u)}
     cache = _load_contacts()
     misses = sorted(want - cache.keys())
     if misses:
-        url = tp.BASE + "/EIM/Contact/SelectContactApi.ashx"
-        body = urllib.parse.urlencode(
-            {"action": "getContactByUserNoList",
-             "userNoList": json.dumps(misses)}
-        ).encode()
-        req = urllib.request.Request(
-            url, method="POST", data=body,
-            headers={
-                "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-                "x-requested-with": "XMLHttpRequest",
-                "cookie": tp.cookie_header(),
-            },
-        )
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                data = json.loads(r.read())
-            for row in (data.get("DataList") or data.get("ContactList") or []):
+            for row in tp.contacts_by_userno(misses):
                 uno = str(row.get("UserNo") or row.get("Mobile") or "")
                 name = row.get("UserName") or row.get("RealName") or ""
                 if uno and name:
@@ -255,6 +237,21 @@ def main() -> int:
     if not hits:
         print(f"(no conversation matched “{args.query}” — try --deep, or "
               "--refresh if it's brand new; cookies expired? make refresh)")
+        # No thread yet — but the person may still exist in the org directory.
+        try:
+            people = tp.search_directory(args.query)
+        except Exception:
+            people = []
+        if people:
+            print(f"\nbut {len(people)} directory match(es) with no thread yet "
+                  f"— message one with send_now.py --mobile <UserNo>:")
+            for c in people[:10]:
+                uno = c.get("UserNo") or c.get("Mobile") or "?"
+                name = c.get("UserName") or "?"
+                dept = c.get("DeptName") or ""
+                title = c.get("JobContent") or ""
+                meta = "  ·  ".join(x for x in (dept, title) if x)
+                print(f"  {str(uno):>6}  {name}" + (f"  ·  {meta}" if meta else ""))
         return 1
     if len(hits) > 1:
         print(f"ambiguous “{args.query}” — {len(hits)} matches, narrow it:")

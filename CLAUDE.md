@@ -1,16 +1,21 @@
 # team-plus-server
 
-## Telegram bridge replies (always)
+## TeamPlus messaging
 
-When a user message arrives wrapped in `<channel source="bridge" …>` (or
-`source="teamplus-action"`), the daemon forwards your reply text back to
-that Telegram DM. **Always end the turn with a user-facing reply** — even
-for trivial confirmations, errors, or "nothing found" results. Silence on
-your side = silence in Telegram, and the user has no other window into
-this session.
+Read and send TeamPlus messages through the skills, not a daemon:
 
-Rules:
-- Reply in the same language the user wrote in (default: zh-TW).
-- Don't re-acknowledge "收到" — the daemon already showed it.
-- Keep it short. One or two sentences, or a tight list.
-- If a tool fails, say so in the reply; don't just stop.
+- **`dms`** — triage the inbox (DMs + groups), read history, find people in the
+  org directory (`find_user.py`), and **send directly** via REST.
+- **`fetch-hx`** — fast "name → recent dialog" for one thread.
+
+Sending is **direct** (`SendMsgHandler.ashx`, action `sendChatMessage`): no
+approval detour. Still confirm the exact text with the user before sending a
+new outbound message — don't invent commitments — then send and report
+delivery. `scripts/send.mjs` is an alternative cloud path (via the worker).
+
+## Retired: Telegram bridge
+
+The TeamPlus ↔ Telegram bridge daemon (inbound forwarding + Telegram draft
+approval + Stop-hook reply forwarding) was retired. Its code is preserved
+under `archive/telegram-bridge/` for reference. Nothing in the live tree
+depends on it; cookies, the cloud worker, and the skills stand alone.

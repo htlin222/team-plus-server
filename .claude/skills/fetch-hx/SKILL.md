@@ -34,7 +34,12 @@ Resolution is layered and self-healing:
    names *contain* it).
 2. On a miss, it auto-refreshes the index from the live inbox and retries.
 3. Still nothing → it tells you to try `--deep` (page further back) or
-   `--refresh` (force-rebuild, e.g. for a brand-new thread).
+   `--refresh` (force-rebuild, e.g. for a brand-new thread), **and** falls back
+   to an org-directory lookup: if the name belongs to someone you've simply
+   never messaged, it prints their UserNo so you can start a thread with
+   `send_now.py --mobile <UserNo>`. (This uses `teamplus.search_directory`;
+   see the `dms` skill's "Directory search" section. To search the directory
+   directly, use `dms/references/find_user.py`.)
 
 ## Flags
 
@@ -65,9 +70,12 @@ re-run with `--dm`/`--group` or a longer query).
 ## Relationship to the `dms` skill
 
 `fetch-hx` is the **read-one-thread-fast** front door. For triage across the
-whole inbox, drafting, sending, or the ignore list, use `dms`
-(`list_dms.py`, `enqueue_draft.py`, `send_now.py`, `ignore.py`). Both share the
-same cookies/config and `state/` directory.
+whole inbox, drafting, sending, the ignore list, or **finding someone you've
+never messaged** (`find_user.py`), use `dms` (`list_dms.py`, `send_now.py`,
+`ignore.py`, `find_user.py`). Both share the same cookies/config
+and `state/` directory. `hx.py`'s `SenderID → name` resolver and the directory
+fallback both call `teamplus.contacts_by_userno` / `search_directory`, so the
+contact-lookup logic lives in one place (`dms/references/teamplus.py`).
 
 ## Failure modes
 

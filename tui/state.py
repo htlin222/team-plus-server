@@ -69,9 +69,13 @@ class Store:
         self.convos.setdefault(thread_key, []).append(msg)
         return True
 
-    def route_ws(self, event: dict[str, Any]) -> str | None:
-        """Route a normalized WS message into the store. Returns the affected
-        thread key, or None if we couldn't place it."""
+    def total_unread(self) -> int:
+        return sum(int(t.get("unread", 0)) for t in self.threads)
+
+    def route_ws(self, event: dict[str, Any]) -> tuple[str | None, bool]:
+        """Route a normalized WS message into the store. Returns
+        (thread_key, is_new). is_new is False for duplicates; thread_key is
+        None only if the message couldn't be placed."""
         chat_id = event.get("ChatID") or ""
         thread = self.by_chatid.get(chat_id)
         if thread is None:
@@ -93,7 +97,7 @@ class Store:
         key = thread["key"]
         is_new = self.append(key, event)
         if not is_new:
-            return key
+            return key, False
         thread["snippet"] = (event.get("MsgContent") or "").replace("\n", " ")[:80]
         thread["time"] = event.get("CreateTime") or thread.get("time", "")
         # bump unread if inbound and not the open thread
@@ -103,7 +107,7 @@ class Store:
         if thread in self.threads:
             self.threads.remove(thread)
         self.threads.insert(0, thread)
-        return key
+        return key, True
 
     def mark_read(self, thread_key: str) -> None:
         t = self.thread_by_key(thread_key)

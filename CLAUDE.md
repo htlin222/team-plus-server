@@ -7,6 +7,8 @@ Read and send TeamPlus messages through the skills, not a daemon:
 - **`dms`** — triage the inbox (DMs + groups), read history, find people in the
   org directory (`find_user.py`), and **send directly** via REST.
 - **`fetch-hx`** — fast "name → recent dialog" for one thread.
+- **`tui/`** — a curses live client (`make tui`): browse threads, watch replies
+  arrive over the TeamPlus WebSocket, and send. See `tui/README.md`.
 
 Sending is **direct** (`SendMsgHandler.ashx`, action `sendChatMessage`): no
 approval detour. Still confirm the exact text with the user before sending a

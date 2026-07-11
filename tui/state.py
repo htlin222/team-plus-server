@@ -33,6 +33,13 @@ class Store:
             r.setdefault("unread", 0)
         self.threads = rows
         self.by_chatid = {r["chatId"]: r for r in rows if r.get("chatId")}
+        self.sort_threads()
+
+    def sort_threads(self) -> None:
+        """Unread threads first, then most-recent last message (MessageSN)."""
+        self.threads.sort(key=lambda t: (bool(t.get("unread")),
+                                         int(t.get("messageSN") or 0)),
+                          reverse=True)
 
     def add_thread(self, thread: dict[str, Any]) -> dict[str, Any]:
         """Insert a thread (e.g. from directory search) if not already present."""
@@ -55,9 +62,20 @@ class Store:
 
     # ---- messages ------------------------------------------------------
     def load_history(self, thread: dict[str, Any], msgs: list[dict[str, Any]]) -> None:
+        """Replace a convo with REST history, but keep any already-received
+        messages *newer* than the REST result (a WS push can beat the REST
+        snapshot — don't let the reload swallow it)."""
         key = thread["key"]
-        self.convos[key] = list(msgs)
-        self.seen[key] = {_msg_key(m) for m in msgs}
+        base = list(msgs)
+        seen = {_msg_key(m) for m in base}
+        max_sn = max((int(m.get("MessageSN") or 0) for m in base), default=0)
+        for m in self.convos.get(key, []):
+            mk = _msg_key(m)
+            if mk not in seen and int(m.get("MessageSN") or 0) > max_sn:
+                base.append(m)
+                seen.add(mk)
+        self.convos[key] = base
+        self.seen[key] = seen
 
     def append(self, thread_key: str, msg: dict[str, Any]) -> bool:
         """Append a message if unseen. Returns True if it was new."""
@@ -100,13 +118,14 @@ class Store:
             return key, False
         thread["snippet"] = (event.get("MsgContent") or "").replace("\n", " ")[:80]
         thread["time"] = event.get("CreateTime") or thread.get("time", "")
+        sn = int(event.get("MessageSN") or 0)
+        if sn > int(thread.get("messageSN") or 0):
+            thread["messageSN"] = sn
         # bump unread if inbound and not the open thread
         if event.get("direction") == "in" and key != self.open_key:
             thread["unread"] = min(UNREAD_CAP, int(thread.get("unread", 0)) + 1)
-        # move thread to top (most-recent-first)
-        if thread in self.threads:
-            self.threads.remove(thread)
-        self.threads.insert(0, thread)
+        # ordering (unread first, then by last message) is reapplied by the
+        # caller via sort_threads() so the selection can be preserved.
         return key, True
 
     def mark_read(self, thread_key: str) -> None:

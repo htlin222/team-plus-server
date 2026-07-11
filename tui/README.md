@@ -21,12 +21,38 @@ make tui          # or: .venv/bin/python -m tui
 
 WS gives new messages going forward; REST supplies the initial state. No daemon.
 
+- **Reconnect resync**: the WS only pushes messages sent *while connected* —
+  anything sent during a disconnect (laptop sleep, network blip, cookie
+  refresh) would be silently missing. So on every (re)connect the client
+  emits a control event and the UI re-pulls the inbox and the open
+  conversation. History reloads merge rather than replace, so a live WS
+  message that beat a stale REST snapshot is never swallowed.
+
+- **Startup preview**: the latest thread opens automatically so the right pane
+  shows the newest conversation immediately. Its unread badge is *not*
+  cleared by the preview — only when you actually enter it (`l`/`Enter`).
+- **Thread ordering**: unread threads always sort to the top (newest first
+  within them); read threads follow, by last message. Opening a thread clears
+  its unread count and it slides back into time order. The sidebar cursor
+  stays on the same thread across reorders.
+
+- **Unknown senders resolve in the background**: WS payloads often omit the
+  sender's name (group messages carry only the numeric SenderID). On the first
+  message from an unknown sender, `names.py` queues the ID to a daemon worker
+  that looks it up in the org directory — cache-first via `state/contacts.json`
+  (shared with `fetch-hx`) — and the UI patches the message and thread label
+  when the answer lands. On startup (and every `r` refresh) the thread list is
+  scanned the same way: any DM whose label is missing or just the raw peer
+  number gets queued for enrichment. The UI never blocks on the lookup.
+
 ## Keys (vim-style, two-pane focus)
 
 `h`/`l` (or `←`/`→`) switch focus between the **left** thread list and the
 **right** conversation; the title shows `[list]`/`[chat]` and the divider
-brightens on the focused side. `j`/`k` (or `↓`/`↑`) then move within whichever
-pane has focus.
+brightens on the focused side. The unfocused pane is **dimmed**, and on every
+focus switch the newly-focused pane's frame **flashes once** so you always
+know where you are. `j`/`k` (or `↓`/`↑`) then move within whichever pane has
+focus.
 
 | Key | Action |
 |-----|--------|

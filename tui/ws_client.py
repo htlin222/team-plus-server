@@ -137,6 +137,9 @@ def _session(out: "queue.Queue[dict]", stop: threading.Event,
     try:
         ws.send(json.dumps({"Ask": "CORE:AUTH", "Data": token}))
         log("ws: ✓ authenticated, listening")
+        # tell the UI we (re)connected: anything sent while the socket was down
+        # was never pushed, so the UI re-pulls inbox + open conversation.
+        out.put({"__ctrl": "ws_connected"})
         pinger = threading.Thread(target=_ping_loop, args=(ws, stop), daemon=True)
         pinger.start()
         ws.settimeout(1.0)  # let the recv loop check `stop` regularly

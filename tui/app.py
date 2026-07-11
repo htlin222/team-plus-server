@@ -19,6 +19,7 @@ import unicodedata
 from typing import Any
 
 from . import data as D
+from .names import NameResolver
 from .notify import Notifier
 from .state import Store
 from .theme import Theme
@@ -26,6 +27,7 @@ from .theme import Theme
 SIDEBAR_W = 30
 POLL_MS = 120
 FLASH_S = 6.0  # how long a "new message" hint stays in the status bar
+BLINK_S = 0.35  # focus-switch frame flash duration (a single flash)
 
 _URL_RE = re.compile(r"https?://[^\s]+")
 
@@ -100,6 +102,7 @@ class App:
         self.wsq = wsq
         self.theme = Theme()
         self.notifier = Notifier()
+        self.names = NameResolver()
         self.mode = MODE_NORMAL
         self.prev_mode = MODE_NORMAL  # to return from help
         self.sel = 0
@@ -113,6 +116,8 @@ class App:
         self.convo_rows = 10
         self.convo_total = 0        # total wrapped lines in the open conversation
         self.focus = "left"         # "left" (thread list) | "right" (conversation)
+        self.blink_until = 0.0      # frame-flash deadline after a focus switch
+        self._was_blinking = False  # to repaint once more after the flash ends
         self.msg_sel = 0            # selected message index (right-focus cursor)
         self.url_hits: list[str] = []  # URL picker candidates
         self.url_sel = 0
@@ -120,30 +125,80 @@ class App:
         self._last_sec = -1
 
     # ---- data ops ------------------------------------------------------
+    @staticmethod
+    def _unnamed(t: dict[str, Any]) -> bool:
+        """DM thread whose label is missing or just the raw peer number."""
+        return t["type"] == "dm" and t["name"] in ("", "?", t["key"])
+
     def refresh_threads(self) -> None:
+        sel_key = (self.store.threads[self.sel]["key"]
+                   if self.sel < len(self.store.threads) else None)
         try:
             self.store.set_threads(D.list_threads(40))
             self.status = f"{len(self.store.threads)} threads"
+            self._restore_sel(sel_key)
+            unnamed = [t["key"] for t in self.store.threads if self._unnamed(t)]
+            if unnamed:
+                self.names.request(unnamed)
         except Exception as e:
             self.status = self._err(e)
         self.dirty = True
 
-    def open_selected(self) -> None:
+    def _restore_sel(self, key: str | None) -> None:
+        """Point the sidebar cursor back at `key` after a reorder (clamp if gone)."""
+        if key is not None:
+            for i, t in enumerate(self.store.threads):
+                if t["key"] == key:
+                    self.sel = i
+                    return
+        self.sel = max(0, min(self.sel, len(self.store.threads) - 1))
+
+    def _resort_threads(self) -> None:
+        """Reapply thread ordering (unread first, then last message), keeping
+        the sidebar selection on the same thread."""
+        sel_key = (self.store.threads[self.sel]["key"]
+                   if self.sel < len(self.store.threads) else None)
+        self.store.sort_threads()
+        self._restore_sel(sel_key)
+
+    def open_selected(self, mark_read: bool = True) -> None:
+        """Load the selected thread into the right pane. `mark_read=False` is
+        the startup preview: show the latest conversation without clearing its
+        unread badge — the user hasn't actually read it yet."""
         if not self.store.threads:
             return
         t = self.store.threads[self.sel]
         self.store.open_key = t["key"]
-        self.store.mark_read(t["key"])
+        if mark_read:
+            self.store.mark_read(t["key"])
+            self._resort_threads()  # read thread slides back into time order
         try:
-            msgs = D.fetch_history(t, 40)
-            if t["type"] == "group":
-                self._annotate_group_names(msgs)
-            self.store.load_history(t, msgs)
+            self._load_thread(t)
             self.scroll = 0
-            self.msg_sel = max(0, len(msgs) - 1)  # cursor at newest
+            self.msg_sel = max(0, len(self.store.convos.get(t["key"], [])) - 1)
             self.status = f"{t['name']}"
         except Exception as e:
             self.status = self._err(e)
+        self.dirty = True
+
+    def _load_thread(self, t: dict[str, Any]) -> None:
+        """(Re)pull one thread's history from REST into the store."""
+        msgs = D.fetch_history(t, 40)
+        if t["type"] == "group":
+            self._annotate_group_names(msgs)
+        self.store.load_history(t, msgs)
+
+    def resync(self) -> None:
+        """After a WS (re)connect: anything sent while the socket was down was
+        never pushed — re-pull the inbox and the open conversation."""
+        self.refresh_threads()
+        key = self.store.open_key
+        t = self.store.thread_by_key(key) if key else None
+        if t:
+            try:
+                self._load_thread(t)
+            except Exception as e:
+                self.status = self._err(e)
         self.dirty = True
 
     def _annotate_group_names(self, msgs: list[dict[str, Any]]) -> None:
@@ -206,6 +261,24 @@ class App:
         self.sel = self.store.threads.index(t)
         self.open_selected()
 
+    def _enter_thread(self) -> None:
+        """l/Enter on the sidebar: open the selected thread and focus it.
+        If it's already open (startup preview), entering counts as reading."""
+        if self.store.threads:
+            if self.store.threads[self.sel]["key"] != self.store.open_key:
+                self.search_hits = []
+                self.open_selected()
+            elif self.store.open_key is not None:
+                self.store.mark_read(self.store.open_key)
+                self._resort_threads()
+        self._set_focus("right")
+
+    def _set_focus(self, side: str) -> None:
+        """Switch pane focus and flash the new pane's frame briefly."""
+        if self.focus != side:
+            self.focus = side
+            self.blink_until = time.monotonic() + BLINK_S
+
     @staticmethod
     def _err(e: Exception) -> str:
         s = str(e)
@@ -216,15 +289,28 @@ class App:
     # ---- WS drain + notifications --------------------------------------
     def drain_ws(self) -> None:
         changed = False
+        need_resync = False
+        unknown: set[str] = set()   # SenderIDs with no name in the payload
         for _ in range(200):
             try:
                 ev = self.wsq.get_nowait()
             except queue.Empty:
                 break
+            if ev.get("__ctrl") == "ws_connected":
+                need_resync = True
+                continue
+            # respect the DM ignore list on the live path too (the REST
+            # inbox already filters these; don't let WS resurrect them)
+            if ev.get("direction") == "in" and "-" not in (ev.get("ChatID") or "") \
+                    and D.is_ignored_dm(ev.get("SenderID")):
+                continue
             key, is_new = self.store.route_ws(ev)
             if key is None:
                 continue
             changed = True
+            if ev.get("direction") == "in" and not (
+                    ev.get("SenderUserName") or ev.get("UserName") or ev.get("SenderName")):
+                unknown.add(str(ev.get("SenderID")))
             if key == self.store.open_key and ev.get("direction") == "in":
                 self.store.mark_read(key)
             elif is_new and ev.get("direction") == "in":
@@ -235,6 +321,33 @@ class App:
                 self.notifier.notify(f"TeamPlus · {who}", body)
                 self.flash = f"● new from {who}: {body}"
                 self.flash_until = time.monotonic() + FLASH_S
+        if unknown:
+            self.names.request(sorted(unknown))
+        if changed:
+            self._resort_threads()
+            self.dirty = True
+        if need_resync:
+            self.resync()  # after routing, so live messages aren't clobbered
+
+    def drain_names(self) -> None:
+        """Apply background name lookups: patch messages and DM thread labels."""
+        changed = False
+        while True:
+            try:
+                names = self.names.results.get_nowait()
+            except queue.Empty:
+                break
+            for msgs in self.store.convos.values():
+                for m in msgs:
+                    sid = str(m.get("SenderID"))
+                    if sid in names and not (m.get("SenderUserName")
+                                             or m.get("UserName") or m.get("SenderName")):
+                        m["SenderUserName"] = names[sid]
+                        changed = True
+            for t in self.store.threads:
+                if self._unnamed(t) and t["key"] in names:
+                    t["name"] = names[t["key"]]
+                    changed = True
         if changed:
             self.dirty = True
 
@@ -273,6 +386,12 @@ class App:
             self._render_search(1, sb + 1, pane_h, w - sb - 1)
         else:
             self._render_convo(1, sb + 1, pane_h, w - sb - 1)
+        # focus-switch flash: blink a bright frame around the newly-focused pane
+        if time.monotonic() < self.blink_until:
+            if self.focus == "left":
+                self._blink_frame(1, 0, pane_h, sb)
+            else:
+                self._blink_frame(1, sb + 1, pane_h, w - sb - 1)
         # bottom bars
         self._render_hintbar(h - 2, w)
         self._render_status(h - 1, w)
@@ -285,6 +404,7 @@ class App:
         self.dirty = False
 
     def _render_sidebar(self, y0: int, x0: int, rows: int, w: int) -> None:
+        dim = curses.A_DIM if self.focus == "right" else 0
         for i in range(rows):
             if i >= len(self.store.threads):
                 break
@@ -307,7 +427,7 @@ class App:
             else:
                 attr = self.theme.pair("text")
             try:
-                self.scr.addstr(y0 + i, x0, trunc(line, w), attr)
+                self.scr.addstr(y0 + i, x0, trunc(line, w), attr | dim)
             except curses.error:
                 pass
 
@@ -364,8 +484,9 @@ class App:
         self.scroll = max(0, min(self.scroll, max_scroll))
         end = total - self.scroll
         start = max(0, end - rows)
+        dim = curses.A_DIM if self.focus == "left" else 0
         for i, (seg, attr, mi) in enumerate(lines[start:end]):
-            a = attr
+            a = attr | dim
             if self.focus == "right" and mi >= 0 and mi == self.msg_sel:
                 a = attr | curses.A_REVERSE | curses.A_BOLD
             try:
@@ -518,6 +639,24 @@ class App:
             except curses.error:
                 pass
 
+    def _blink_frame(self, y0: int, x0: int, hgt: int, wid: int) -> None:
+        """Overlay a box on the pane's outer edge for one brief flash."""
+        if hgt < 2 or wid < 2:
+            return
+        attr = self.theme.pair("hint_key") | curses.A_BOLD
+        y1, x1 = y0 + hgt - 1, x0 + wid - 1
+        try:
+            self.scr.addstr(y0, x0, "┌" + "─" * (wid - 2) + "┐", attr)
+            self.scr.addstr(y1, x0, "└" + "─" * (wid - 2) + "┘", attr)
+        except curses.error:
+            pass
+        for y in range(y0 + 1, y1):
+            try:
+                self.scr.addstr(y, x0, "│", attr)
+                self.scr.addstr(y, x1, "│", attr)
+            except curses.error:
+                pass
+
     def _peer_name(self, key: str) -> str:
         t = self.store.thread_by_key(key)
         return t["name"] if t else key
@@ -625,14 +764,10 @@ class App:
         msgs = self._cur_msgs()
         # ---- focus switch: h/← = left, l/→ = right (open) ----
         if ch == "h" or ch == curses.KEY_LEFT:
-            self.focus = "left"
+            self._set_focus("left")
         elif ch == "l" or ch == curses.KEY_RIGHT:
             if self.focus == "left":
-                if self.store.threads and \
-                        self.store.threads[self.sel]["key"] != self.store.open_key:
-                    self.search_hits = []
-                    self.open_selected()
-                self.focus = "right"
+                self._enter_thread()
         # ---- down / up: j/k (+ arrows) act within the focused pane ----
         elif ch == "j" or ch == curses.KEY_DOWN:
             if self.focus == "right":
@@ -662,11 +797,7 @@ class App:
         # ---- Enter: open URL in the focused message, else compose ----
         elif self._is_enter(ch):
             if self.focus == "left":
-                if self.store.threads and \
-                        self.store.threads[self.sel]["key"] != self.store.open_key:
-                    self.search_hits = []
-                    self.open_selected()
-                self.focus = "right"
+                self._enter_thread()
             else:
                 self._activate_message(msgs)
         elif ch == "/":
@@ -723,8 +854,13 @@ class App:
     def run(self) -> None:
         curses.curs_set(0)
         self.theme.start()
+        self.names.start()
         self.scr.timeout(POLL_MS)
         self.refresh_threads()
+        if self.store.threads:
+            # preview the latest thread right away (badge stays until entered)
+            self.sel = 0
+            self.open_selected(mark_read=False)
         while True:
             if self.dirty:
                 self.render()
@@ -740,6 +876,13 @@ class App:
                 elif not self.handle_key(ch):
                     break
             self.drain_ws()
+            self.drain_names()
+            # animate the focus-switch flash (repaint every poll tick, plus one
+            # final repaint after it ends to clear the frame)
+            blinking = time.monotonic() < self.blink_until
+            if blinking or self._was_blinking:
+                self.dirty = True
+            self._was_blinking = blinking
             # tick: refresh the clock / expire the flash once per second
             sec = int(time.monotonic())
             if sec != self._last_sec:

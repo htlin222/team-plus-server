@@ -6,7 +6,9 @@ lives here beyond what teamplus/fetch_history/list_dms already do.
 """
 from __future__ import annotations
 
+import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -89,18 +91,48 @@ def thread_from_contact(contact: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def resolve_names(user_nos: list[str | int]) -> dict[str, str]:
-    """UserNo → display name (for group SenderIDs). Empty on failure."""
-    out: dict[str, str] = {}
+# UserNo → name cache, shared with fetch-hx (same file, same shape).
+CONTACTS_FILE = tp.STATE_DIR / "contacts.json"
+_contacts_lock = threading.Lock()  # main loop + NameResolver worker both call in
+
+
+def _load_contacts() -> dict[str, str]:
     try:
-        for c in tp.contacts_by_userno(user_nos):
-            uno = str(c.get("UserNo") or c.get("Mobile") or "")
-            name = c.get("UserName") or c.get("RealName") or ""
-            if uno and name:
-                out[uno] = name
+        return json.loads(CONTACTS_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def resolve_names(user_nos: list[str | int]) -> dict[str, str]:
+    """UserNo → display name (for group SenderIDs). Cache-first; only real
+    names are returned — unresolved IDs are simply absent."""
+    with _contacts_lock:
+        want = {str(u) for u in user_nos if str(u)}
+        cache = _load_contacts()
+        out = {u: cache[u] for u in want if cache.get(u)}
+        misses = sorted(want - out.keys())
+        if not misses:
+            return out
+        try:
+            for c in tp.contacts_by_userno(misses):
+                uno = str(c.get("UserNo") or c.get("Mobile") or "")
+                name = c.get("UserName") or c.get("RealName") or ""
+                if uno and name:
+                    cache[uno] = name
+                    out[uno] = name
+            tp.STATE_DIR.mkdir(parents=True, exist_ok=True)
+            CONTACTS_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2))
+        except Exception:
+            pass
+        return out
+
+
+def is_ignored_dm(user_no: str | int) -> bool:
+    """True if this peer is on the DM ignore list (state/dm_ignore.json)."""
+    try:
+        return tp.is_ignored(str(user_no))
     except Exception:
-        pass
-    return out
+        return False
 
 
 def is_session_timeout(result: dict[str, Any]) -> bool:

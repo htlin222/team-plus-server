@@ -90,8 +90,16 @@ def load_env() -> dict[str, str]:
             continue
         key, _, val = line.partition("=")
         env[key.strip()] = val.strip()
-    account = env.get("TEAMPLUS_ACCOUNT", "")
-    password = env.get("TEAMPLUS_PASSWORD", "")
+    # Process env wins: `op run` injects resolved secrets there, while the
+    # file itself only holds op:// references.
+    account = os.environ.get("TEAMPLUS_ACCOUNT") or env.get("TEAMPLUS_ACCOUNT", "")
+    password = os.environ.get("TEAMPLUS_PASSWORD") or env.get("TEAMPLUS_PASSWORD", "")
+    if password.startswith("op://"):
+        log("ERROR: TEAMPLUS_PASSWORD is an unresolved op:// reference.")
+        log(
+            "  → Run via: op-daemon-run .env ./scripts/refresh.sh (or op run --env-file=.env --)"
+        )
+        sys.exit(1)
     if not account or not password:
         log("ERROR: TEAMPLUS_ACCOUNT and TEAMPLUS_PASSWORD must be set in .env")
         log("  → Re-run: ./scripts/setup_creds.sh")

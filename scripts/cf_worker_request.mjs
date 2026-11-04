@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHmac } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,8 +40,11 @@ function loadDotenv(path) {
     const line = raw.trim()
     if (!line || line.startsWith('#') || !line.includes('=')) continue
     const [key, ...rest] = line.split('=')
-    const value = rest.join('=').trim().replace(/^"|"$/g, '')
-    if (key && process.env[key] === undefined) process.env[key] = value
+    let value = rest.join('=').trim().replace(/^"|"$/g, '')
+    if (!key || process.env[key] !== undefined) continue
+    // 1Password reference: resolve on demand (Touch ID when interactive).
+    if (value.startsWith('op://')) value = execFileSync('op', ['read', '--no-newline', value], { encoding: 'utf8' })
+    process.env[key] = value
   }
 }
 

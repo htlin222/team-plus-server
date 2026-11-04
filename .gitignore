@@ -22,3 +22,4 @@ __pycache__/
 # browser network captures (debug only)
 *.har
 .DS_Store
+worker/.dev.vars.tpl

@@ -54,8 +54,11 @@ function loadDotenv(path) {
     const line = raw.trim()
     if (!line || line.startsWith('#') || !line.includes('=')) continue
     const [k, ...rest] = line.split('=')
-    const v = rest.join('=').trim().replace(/^"|"$/g, '')
-    if (k && process.env[k] === undefined) process.env[k] = v
+    let v = rest.join('=').trim().replace(/^"|"$/g, '')
+    if (!k || process.env[k] !== undefined) continue
+    // 1Password reference: resolve on demand (Touch ID when interactive).
+    if (v.startsWith('op://')) v = execFileSync('op', ['read', '--no-newline', v], { encoding: 'utf8' })
+    process.env[k] = v
   }
 }
 

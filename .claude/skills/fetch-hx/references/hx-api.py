@@ -41,6 +41,10 @@ def _load_config() -> None:
             # For now, use upload secret as fallback (both are hexadecimal keys)
             # TODO: ideally store TEAMPLUS_DB_KEY separately
             DB_KEY = line.split("=", 1)[1].strip('"')
+            if DB_KEY.startswith("op://"):  # 1Password reference
+                import subprocess
+                DB_KEY = subprocess.run(["op", "read", "--no-newline", DB_KEY],
+                                        capture_output=True, text=True, check=True).stdout
 
     # If DB_KEY not found, try reading from worker/.dev.vars
     if not DB_KEY:

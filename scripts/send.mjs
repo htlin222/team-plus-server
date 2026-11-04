@@ -8,6 +8,7 @@
 // Chat id shaped "n_n" is a DM (channelType 0); anything else (a GUID) is a
 // group (channelType 1). Admin-signed with CF_TEAMPLUS_UPLOAD_SECRET.
 import { createHmac } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,8 +70,11 @@ function loadDotenv(path) {
     const line = raw.trim()
     if (!line || line.startsWith('#') || !line.includes('=')) continue
     const [k, ...rest] = line.split('=')
-    const v = rest.join('=').trim().replace(/^"|"$/g, '')
-    if (k && process.env[k] === undefined) process.env[k] = v
+    let v = rest.join('=').trim().replace(/^"|"$/g, '')
+    if (!k || process.env[k] !== undefined) continue
+    // 1Password reference: resolve on demand (Touch ID when interactive).
+    if (v.startsWith('op://')) v = execFileSync('op', ['read', '--no-newline', v], { encoding: 'utf8' })
+    process.env[k] = v
   }
 }
 

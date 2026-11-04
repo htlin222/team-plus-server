@@ -7,7 +7,7 @@
   "scripts": {
     "check": "wrangler check",
     "deploy": "wrangler deploy",
-    "dev": "wrangler dev",
+    "dev": "bash scripts/with-dev-vars.sh wrangler dev",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types"
   },

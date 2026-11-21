@@ -22,4 +22,10 @@ __pycache__/
 # browser network captures (debug only)
 *.har
 .DS_Store
+
+# symlink to Mail repo calendar skill (machine-local absolute path)
+.claude/skills/calendar
+
+# private research project — lives in its own private repo
+projects/HRD_family_screening/
 worker/.dev.vars.tpl

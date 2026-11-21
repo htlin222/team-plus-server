@@ -17,6 +17,7 @@ Exit codes:
     3  login failed after all captcha attempts
     4  tesseract not installed
 """
+
 from __future__ import annotations
 
 import argparse
@@ -35,6 +36,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / ".env"
 COOKIES_FILE = ROOT / "cookies.json"
 CONFIG_FILE = ROOT / ".config.json"
+
+
 def _env_teamplus_base() -> str:
     """Read TEAMPLUS_BASE (origin, no trailing slash) from .env at import time.
 
@@ -180,11 +183,17 @@ def update_my_id_from_tssid(tssid: str | None) -> int | None:
 def ocr_captcha(png_path: Path) -> str:
     result = subprocess.run(
         [
-            "tesseract", str(png_path), "stdout",
-            "--psm", "8",
-            "-c", f"tessedit_char_whitelist={CAPTCHA_WHITELIST}",
+            "tesseract",
+            str(png_path),
+            "stdout",
+            "--psm",
+            "8",
+            "-c",
+            f"tessedit_char_whitelist={CAPTCHA_WHITELIST}",
         ],
-        capture_output=True, text=True, timeout=10,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     raw = result.stdout.strip()
     return "".join(c for c in raw if c in CAPTCHA_WHITELIST)
@@ -270,14 +279,18 @@ def run(headless: bool, attempts: int) -> int:
             browser.close()
             return 3
 
-        tp_cookies = [c for c in context.cookies() if TEAMPLUS_HOST in c.get("domain", "")]
+        tp_cookies = [
+            c for c in context.cookies() if TEAMPLUS_HOST in c.get("domain", "")
+        ]
         got_names = {c["name"] for c in tp_cookies}
         missing = REQUIRED_COOKIES - got_names
         if missing:
             log(f"WARN: missing expected cookies: {missing}")
 
         merge_cookies(tp_cookies)
-        log(f"✓ Wrote {len(tp_cookies)} cookies ({', '.join(sorted(got_names))}) to {COOKIES_FILE.name}")
+        log(
+            f"✓ Wrote {len(tp_cookies)} cookies ({', '.join(sorted(got_names))}) to {COOKIES_FILE.name}"
+        )
 
         update_my_id_from_tssid(get_cookie(context, "TSSID"))
 
@@ -286,9 +299,15 @@ def run(headless: bool, attempts: int) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else "")
-    ap.add_argument("--headful", action="store_true", help="Show browser window (default: headless)")
-    ap.add_argument("--attempts", type=int, default=5, help="Captcha retry attempts (default: 5)")
+    ap = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0] if __doc__ else ""
+    )
+    ap.add_argument(
+        "--headful", action="store_true", help="Show browser window (default: headless)"
+    )
+    ap.add_argument(
+        "--attempts", type=int, default=5, help="Captcha retry attempts (default: 5)"
+    )
     args = ap.parse_args()
     return run(headless=not args.headful, attempts=args.attempts)
 
